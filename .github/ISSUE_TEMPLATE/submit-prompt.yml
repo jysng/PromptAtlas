@@ -1,0 +1,47 @@
+name: Submit a prompt
+description: Propose a new prompt for the library. A maintainer will review it.
+title: "[Prompt] "
+labels: ["prompt-submission"]
+body:
+  - type: input
+    id: title
+    attributes:
+      label: Title
+      placeholder: "SQL Query Explainer & Optimizer"
+    validations:
+      required: true
+  - type: input
+    id: description
+    attributes:
+      label: Description
+      description: One sentence on what the prompt does.
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options: [Coding, Data, Writing, Productivity, Marketing, Research, Other]
+    validations:
+      required: true
+  - type: input
+    id: models
+    attributes:
+      label: Models
+      description: Comma-separated models you tested it with.
+      placeholder: "Claude Sonnet 5.5, GPT-4o"
+    validations:
+      required: true
+  - type: input
+    id: tags
+    attributes:
+      label: Tags
+      placeholder: "sql, performance"
+  - type: textarea
+    id: prompt
+    attributes:
+      label: Prompt
+      description: Use {{variable_name}} for anything the user should fill in.
+      render: text
+    validations:
+      required: true

@@ -1,0 +1,13 @@
+---
+title: "Budget Tracker"
+description: "Develops a comprehensive budget tracking application using HTML5, CSS3, and JavaScript."
+category: "Finance"
+models: ["Any LLM"]
+tags: ["prompts-chat", "financial", "budget", "income"]
+variables: ["export_formats"]
+source: "prompts.chat"
+source_url: "https://github.com/f/awesome-chatgpt-prompts"
+license: "CC0-1.0"
+author: "f"
+---
+Develop a comprehensive budget tracking application using HTML5, CSS3, and JavaScript. Create an intuitive dashboard showing income, expenses, savings, and budget status. Implement transaction management with categories, tags, and recurring transactions. Add interactive charts and graphs for expense analysis by category and time period. Include budget goal setting with progress tracking and alerts. Support multiple accounts and transfer between accounts. Implement receipt scanning and storage using the device camera. Add export functionality for reports in {{export_formats}} formats. Create a responsive design with mobile-first approach. Include data backup and restore functionality. Add forecasting features to predict future financial status based on current trends.

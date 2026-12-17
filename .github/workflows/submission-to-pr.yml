@@ -1,0 +1,36 @@
+name: Turn approved prompt submission into a PR
+
+# A maintainer adds the "approved" label to a "Submit a prompt" issue;
+# this workflow converts the issue form into a Markdown file and opens a PR.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  convert:
+    if: github.event.label.name == 'approved' && contains(github.event.issue.labels.*.name, 'prompt-submission')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Convert issue to prompt file
+        id: convert
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}   # passed via env, never inlined into the script
+        run: echo "slug=$(python scripts/issue_to_prompt.py)" >> "$GITHUB_OUTPUT"
+      - name: Validate
+        run: python scripts/validate.py
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: submission/issue-${{ github.event.issue.number }}
+          commit-message: "Add prompt: ${{ steps.convert.outputs.slug }}"
+          title: "Add prompt: ${{ steps.convert.outputs.slug }}"
+          body: "Closes #${{ github.event.issue.number }}"
+          labels: prompt-submission

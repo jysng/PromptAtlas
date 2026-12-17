@@ -1,0 +1,8 @@
+dist/
+__pycache__/
+.DS_Store
+.claude/
+supabase/.temp/
+supabase/.branches/
+community-ids.txt
+.env

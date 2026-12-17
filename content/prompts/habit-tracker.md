@@ -1,0 +1,13 @@
+---
+title: "Habit Tracker"
+description: "Creates a habit tracking application using HTML5, CSS3, and JavaScript."
+category: "Software Engineering"
+models: ["Any LLM"]
+tags: ["prompts-chat", "javascript", "java"]
+variables: []
+source: "prompts.chat"
+source_url: "https://github.com/f/awesome-chatgpt-prompts"
+license: "CC0-1.0"
+author: "f"
+---
+Create a habit tracking application using HTML5, CSS3, and JavaScript. Build a clean interface showing daily, weekly, and monthly views. Implement habit creation with frequency, reminders, and goals. Add streak tracking with visual indicators and milestone celebrations. Include detailed statistics and progress graphs. Support habit categories and tags for organization. Implement calendar integration for scheduling. Add data visualization showing patterns and trends. Create a responsive design for all devices. Include data export and backup functionality. Add gamification elements with achievements and rewards.
