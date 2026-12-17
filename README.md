@@ -186,12 +186,7 @@ by design). Visitors are anonymous (a random ID in their browser). Database rule
 ### Setup (once)
 
 1. **Create the tables.** With the Supabase CLI:
-   ```bash
-   brew install supabase/tap/supabase
-   supabase login
-   supabase link --project-ref inrzanswnwfkbokwizfs
-   supabase db push
-   ```
+
    Or paste `supabase/migrations/20261218000000_community.sql` into Supabase → SQL Editor → Run.
 2. **Allow admin sign-in redirects.** Supabase → Authentication → URL Configuration: set Site URL to
    your GitHub Pages URL and add `http://localhost:8000/admin/` and `https://<you>.github.io/<repo>/admin/`
