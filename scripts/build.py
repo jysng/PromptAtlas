@@ -13,6 +13,8 @@ Env vars:
              turn community features off.
   COFFEE_URL Buy Me a Coffee page for the header/footer support button
              (default https://buymeacoffee.com/jysng; set to "" to hide it).
+  GOATCOUNTER GoatCounter count endpoint for page-view analytics
+             (default https://prompt-atlas.goatcounter.com/count; set to "" to turn it off).
 """
 from __future__ import annotations
 
@@ -44,6 +46,7 @@ coffee_url = os.environ.get("COFFEE_URL", "https://buymeacoffee.com/jysng").stri
 supa_url = os.environ.get("SUPABASE_URL", "https://inrzanswnwfkbokwizfs.supabase.co").strip().rstrip("/")
 supa_key = os.environ.get("SUPABASE_KEY", "sb_publishable_6vcSVcqmhuyEv7agHA9GCg_gUU3F3St").strip()
 COMMUNITY = bool(supa_url and supa_key)
+goatcounter = os.environ.get("GOATCOUNTER", "https://prompt-atlas.goatcounter.com/count").strip()  # "" to disable
 
 e = html.escape
 # Cache-busting token for /assets/*: changes whenever any static file changes.
@@ -68,6 +71,9 @@ def page(title: str, body: str, *, description: str = "", canonical: str = "", s
                   f'rel="noopener">Submit a prompt</a>') if repo_url else ""
     supa = (f'window.SUPA = {json.dumps({"url": supa_url, "key": supa_key})};' if COMMUNITY else "")
     robots = '<meta name="robots" content="noindex">' if noindex else ""
+    # Page-view analytics (cookieless). Skipped on noindex pages such as /admin/.
+    analytics = (f'<script data-goatcounter="{e(goatcounter)}" async src="https://gc.zgo.at/count.js"></script>\n'
+                 if goatcounter and not noindex else "")
     community_footer = (f'<div><strong>Community</strong><a href="{url("submit/")}">Submit a prompt</a>'
                         f'<a href="{url("requests/")}">Request a prompt</a>'
                         f'<button type="button" class="link-btn footer-link" data-open-feedback>Send feedback</button>'
@@ -95,7 +101,7 @@ def page(title: str, body: str, *, description: str = "", canonical: str = "", s
 <script>window.SITE_BASE = {json.dumps(base)};{supa}document.documentElement.classList.add("js");
 try {{ var t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = JSON.parse(t); }} catch (e) {{}}</script>
 {js}
-</head>
+{analytics}</head>
 <body>
 <header class="site-header">
   <div class="container header-inner">
@@ -685,7 +691,7 @@ def privacy_page() -> str:
 <h2>Submissions and requests</h2>
 <p>Prompts, requests and reports you submit are stored for moderation. If you add your name or a link to a submission, it's shown as credit when the prompt is published. Please don't include confidential, customer, employee or patient information.</p>
 <h2>Service providers</h2>
-<p>Data is stored with Supabase. The site is hosted on GitHub Pages.</p>
+<p>Data is stored with Supabase. The site is hosted on GitHub Pages. Page views are counted with GoatCounter, which doesn't use cookies or track you across sites.</p>
 </section>"""
     return page(f"Privacy · {SITE_NAME}", body, canonical="/privacy/")
 
