@@ -394,7 +394,7 @@ def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: 
 </section>
 
 <section class="section container" id="all">
-  <div class="section-head"><div><h2 id="results-title">All prompts</h2><p id="result-count" class="muted">{len(prompts):,} prompts</p></div></div>
+  <div class="section-head"><div><h2 id="results-title">All prompts</h2><p id="result-count" class="muted">{len(prompts):,} prompts · {len(workflows)} workflows</p></div></div>
   <div class="toolbar js-only">
     <div class="active-filters" id="active-filters"></div>
     <div class="toolbar-right">

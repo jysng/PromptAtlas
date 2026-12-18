@@ -68,6 +68,15 @@
   }
 
   // ---------- results ----------
+  // The index mixes prompts and workflows; count them separately so the totals match the rest of the site.
+  const isWf = (p) => p.kind === "workflow";
+  const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+  function countText(items) {
+    const wf = items.filter(isWf).length, pr = items.length - wf;
+    const allWf = index.filter(isWf).length, allPr = index.length - allWf;
+    const prompts = pr === allPr ? plural(pr, "prompt") : `${pr.toLocaleString()} of ${plural(allPr, "prompt")}`;
+    return wf ? `${prompts} · ${plural(wf, "workflow")}` : prompts;
+  }
   function renderMore() {
     const next = list.slice(shown, shown + PAGE);
     results.insertAdjacentHTML("beforeend", next.map(PA.cardHTML).join(""));
@@ -92,7 +101,7 @@
     list = ranked(filtered(), ts);
     browse.forEach((el) => (el.hidden = !!active));
     title.textContent = ts.length ? `Results for “${q.value.trim()}”` : state.cat ? state.cat : active ? "Filtered prompts" : "All prompts";
-    count.textContent = `${list.length.toLocaleString()} of ${index.length.toLocaleString()} prompts`;
+    count.textContent = countText(list);
     fSort.disabled = !!ts.length;
     fSort.title = ts.length ? "Search results are sorted by relevance" : "";
     results.innerHTML = "";
