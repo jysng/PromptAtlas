@@ -526,3 +526,9 @@ body.drawer-open .feedback-fab { display: none; }
 @media (max-width: 420px) {
   .main-nav a { display: none; } /* Categories stays reachable from the homepage and footer */
 }
+
+/* drawer loading placeholder */
+.skel { display: block; height: .8em; margin: .55em 0; border-radius: 6px; background: linear-gradient(90deg, var(--border) 25%, var(--border-strong) 50%, var(--border) 75%); background-size: 200% 100%; animation: skel 1.1s linear infinite; }
+.skel-short { width: 60%; }
+@keyframes skel { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }

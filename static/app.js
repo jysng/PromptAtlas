@@ -224,7 +224,8 @@
     $d("drawer-title").textContent = card?.querySelector("h3")?.textContent || "Loading…";
     $d("drawer-desc").textContent = card?.querySelector("p")?.textContent || "";
     $d("drawer-form").innerHTML = "";
-    $d("drawer-output").textContent = "Loading…";
+    if (promptCache.has(slug)) $d("drawer-output").textContent = "";
+    else $d("drawer-output").innerHTML = '<span class="skel"></span><span class="skel"></span><span class="skel skel-short"></span>';
     $d("drawer-page").href = `${base}p/${slug}/`;
     const save = $d("drawer-save");
     save.dataset.saveSlug = slug;
@@ -301,6 +302,27 @@
     ev.preventDefault();
     openDrawer(m[1]);
   });
+
+  // Warm the cache as soon as the user shows intent (hover, touch, keyboard focus) so the drawer
+  // usually opens with the prompt already loaded instead of waiting on the network.
+  if (!isPromptPage) {
+    let warmTimer;
+    const slugOf = (el) => {
+      const card = el.closest?.(".card[data-slug]");
+      if (card) return card.dataset.slug;
+      const a = el.closest?.("a[href]");
+      const m = a && !a.target && new URL(a.href, location.href).pathname.match(slugRe);
+      return m ? m[1] : "";
+    };
+    const warm = (slug) => { if (slug) getPrompt(slug).catch(() => { /* retried on click */ }); };
+    document.addEventListener("pointerover", (ev) => {
+      clearTimeout(warmTimer);
+      const slug = slugOf(ev.target);
+      if (slug) warmTimer = setTimeout(() => warm(slug), 60); // skip cards the pointer merely sweeps across
+    }, { passive: true });
+    document.addEventListener("touchstart", (ev) => warm(slugOf(ev.target)), { passive: true });
+    document.addEventListener("focusin", (ev) => warm(slugOf(ev.target)));
+  }
 
   // ---------- keyboard (10) ----------
   const typing = (el) => el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
