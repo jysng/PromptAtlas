@@ -13,6 +13,8 @@ Env vars:
              turn community features off.
   COFFEE_URL Buy Me a Coffee page for the header/footer support button
              (default https://buymeacoffee.com/jysng; set to "" to hide it).
+  GOOGLE_SITE_VERIFICATION  Google Search Console verification token (defaults to the project's; the content of its
+             <meta name="google-site-verification"> tag).
   GOATCOUNTER GoatCounter count endpoint for page-view analytics
              (default https://prompt-atlas.goatcounter.com/count; set to "" to turn it off).
 """
@@ -46,6 +48,7 @@ coffee_url = os.environ.get("COFFEE_URL", "https://buymeacoffee.com/jysng").stri
 supa_url = os.environ.get("SUPABASE_URL", "https://inrzanswnwfkbokwizfs.supabase.co").strip().rstrip("/")
 supa_key = os.environ.get("SUPABASE_KEY", "sb_publishable_6vcSVcqmhuyEv7agHA9GCg_gUU3F3St").strip()
 COMMUNITY = bool(supa_url and supa_key)
+google_verify = os.environ.get("GOOGLE_SITE_VERIFICATION", "0B9HpefS0m8HvKQzN7frU7KIRFGGGFrnC5xA5Fgr-R8").strip()  # "" to omit
 goatcounter = os.environ.get("GOATCOUNTER", "https://prompt-atlas.goatcounter.com/count").strip()  # "" to disable
 
 e = html.escape
@@ -57,9 +60,69 @@ def url(path: str = "") -> str:
     return base + path.lstrip("/")
 
 
+# --- SEO helpers ---------------------------------------------------------------
+TAIL = "Fill in the blanks, then copy it or open it in Claude or ChatGPT."
+LICENSE_URLS = {"MIT": "https://opensource.org/licenses/MIT",
+                "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/"}
+OG_IMAGE = "assets/og.jpg"  # 1200x630 social preview, shipped from static/
+
+
+def abs_url(path: str = "/") -> str:
+    """Absolute URL for a site path like "/p/slug/" (needs SITE_URL)."""
+    return site_url + "/" + path.lstrip("/") if site_url else ""
+
+
+def clip(text: str, limit: int = 158) -> str:
+    """Trim a meta description to what search engines show, on a word boundary."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(",.;:—-") + "…"
+
+
+def breadcrumbs_ld(items: list[tuple[str, str]]) -> dict:
+    return {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i, "name": name, **({"item": abs_url(path)} if site_url else {})}
+        for i, (name, path) in enumerate(items, 1)]}
+
+
+def ld_script(data: dict) -> str:
+    return ('<script type="application/ld+json">'
+            + json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/") + "</script>")
+
+
+# Last-changed date for each content file, from git history (falls back to file mtime).
+def _git_dates() -> dict[str, str]:
+    import subprocess
+    try:
+        out = subprocess.run(["git", "log", "--format=%x00%cs", "--name-only", "--", "content"], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60, check=True).stdout
+    except Exception:
+        return {}
+    dates, current = {}, ""
+    for line in out.splitlines():
+        if line.startswith("\0"):
+            current = line[1:]
+        elif line and current:
+            dates.setdefault(line, current)  # newest commit comes first
+    return dates
+
+
+GIT_DATES: dict[str, str] = {}
+
+
+def modified(item) -> str:
+    rel = item.path.relative_to(ROOT).as_posix()
+    if rel in GIT_DATES:
+        return GIT_DATES[rel]
+    from datetime import date
+    return date.fromtimestamp(item.path.stat().st_mtime).isoformat()
+
+
 # --- layout ------------------------------------------------------------------
 def page(title: str, body: str, *, description: str = "", canonical: str = "", scripts=(), active: str = "",
-         noindex: bool = False) -> str:
+         noindex: bool = False, robots: str = "", og_type: str = "website", ld=()) -> str:
+    description = clip(description) if description else ""
     desc = f'<meta name="description" content="{e(description)}">' if description else ""
     canon = f'<link rel="canonical" href="{e(site_url + canonical)}">' if site_url and canonical else ""
     core = ("app.js", "community.js") if COMMUNITY else ("app.js",)
@@ -70,7 +133,28 @@ def page(title: str, body: str, *, description: str = "", canonical: str = "", s
         submit = (f'<a class="btn btn-primary btn-sm" href="{e(repo_url)}/issues/new?template=submit-prompt.yml" '
                   f'rel="noopener">Submit a prompt</a>') if repo_url else ""
     supa = (f'window.SUPA = {json.dumps({"url": supa_url, "key": supa_key})};' if COMMUNITY else "")
-    robots = '<meta name="robots" content="noindex">' if noindex else ""
+    robots = f'<meta name="robots" content="{e(robots or "noindex")}">' if (noindex or robots) else ""
+    social = [f'<meta property="og:type" content="{og_type}">',
+              f'<meta property="og:site_name" content="{e(SITE_NAME)}">',
+              '<meta property="og:locale" content="en_US">']
+    if description:
+        social.append(f'<meta property="og:description" content="{e(description)}">')
+    if site_url and canonical:
+        social.append(f'<meta property="og:url" content="{e(abs_url(canonical))}">')
+    if site_url:
+        social += [f'<meta property="og:image" content="{e(abs_url(OG_IMAGE))}">',
+                   '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">',
+                   f'<meta property="og:image:alt" content="{e(SITE_NAME)}: AI prompt library">',
+                   '<meta name="twitter:card" content="summary_large_image">']
+    else:
+        social.append('<meta name="twitter:card" content="summary">')
+    social.append(f'<meta name="twitter:title" content="{e(title)}">')
+    if description:
+        social.append(f'<meta name="twitter:description" content="{e(description)}">')
+    if google_verify and canonical == "/":
+        social.append(f'<meta name="google-site-verification" content="{e(google_verify)}">')
+    social_html = "\n".join(social)
+    ld_html = "\n".join(ld_script(d) for d in ld)
     # Page-view analytics (cookieless). Skipped on noindex pages such as /admin/.
     analytics = (f'<script data-goatcounter="{e(goatcounter)}" async src="https://gc.zgo.at/count.js"></script>\n'
                  if goatcounter and not noindex else "")
@@ -96,6 +180,9 @@ def page(title: str, body: str, *, description: str = "", canonical: str = "", s
 <title>{e(title)}</title>
 {desc}{canon}{robots}
 <meta property="og:title" content="{e(title)}">
+{social_html}
+<meta name="theme-color" content="#6d4aff">
+{ld_html}
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>✨</text></svg>">
 <link rel="stylesheet" href="{url('assets/style.css')}?v={ASSET_V}">
 <script>window.SITE_BASE = {json.dumps(base)};{supa}document.documentElement.classList.add("js");
@@ -112,6 +199,11 @@ try {{ var t = localStorage.getItem("theme"); if (t) document.documentElement.da
       {nav('workflows/', 'Workflows', 'workflows')}
       {nav('#all', 'All prompts', 'all')}
     </nav>
+    <form class="header-search" action="{url()}#all" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.3-4.3M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="hq" name="q" type="search" placeholder="Search prompts" aria-label="Search prompts" autocomplete="off" title="Search (press / or Ctrl K)">
+      <kbd>/</kbd>
+    </form>
     <a class="icon-btn header-saved js-only" id="header-saved" href="{url()}#mine" aria-label="Saved prompts" title="Saved prompts">{STAR_SVG}<span class="count" id="saved-count" hidden></span></a>
     <button type="button" class="icon-btn js-only" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode"></button>
     {coffee}
@@ -406,12 +498,19 @@ def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: 
   <div id="results" class="grid">{initial}</div>
   <div id="empty-state" class="empty-state" hidden></div>
   <div class="load-more-wrap"><button type="button" id="load-more" class="btn btn-ghost" hidden>Load more</button></div>
-  <p class="kbd-hint js-only"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>Enter</kbd> preview <kbd>c</kbd> copy <kbd>s</kbd> save <kbd>Esc</kbd> close</p>
+  <p class="kbd-hint js-only"><kbd>/</kbd> or <kbd>⌘K</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>Enter</kbd> preview <kbd>c</kbd> copy <kbd>s</kbd> save <kbd>Esc</kbd> close</p>
 </section>
 <script type="application/json" id="home-meta">{meta}</script>"""
-    return page(f"{SITE_NAME}: enterprise AI prompt library", body,
-                description=f"Searchable library of {len(prompts)} enterprise-grade AI prompts by category and profession.",
-                canonical="/", scripts=["search.js", "home.js", "daily.js"])
+    site_ld = {"@context": "https://schema.org", "@type": "WebSite", "name": SITE_NAME,
+               "description": "Free library of AI prompts and step-by-step workflows for Claude, ChatGPT and other assistants."}
+    if site_url:
+        site_ld["url"] = abs_url("/")
+        site_ld["potentialAction"] = {"@type": "SearchAction", "query-input": "required name=search_term_string",
+                                      "target": {"@type": "EntryPoint", "urlTemplate": abs_url("/") + "?q={search_term_string}"}}
+    return page(f"{SITE_NAME}: free AI prompt library for Claude & ChatGPT", body,
+                description=(f"Free, searchable library of {len(prompts):,} AI prompts and {len(workflows)} step-by-step workflows "
+                             "for engineers, analysts, marketers, managers and more. Fill in the blanks, then copy or open in Claude or ChatGPT."),
+                canonical="/", scripts=["search.js", "home.js", "daily.js"], ld=[site_ld])
 
 
 def banner(icon: str, hue: int, kicker: str, title: str, blurb: str, count: int) -> str:
@@ -448,7 +547,15 @@ def listing_page(kind: str, name: str, prompts: list[Prompt], canonical: str, ex
   <div class="grid" id="local-grid">{cards}</div>
   <p class="empty" id="local-empty" hidden>No prompts match.</p>
 </section>"""
-    return page(f"{name} prompts · {SITE_NAME}", body, description=blurb or f"{name} prompts", canonical=canonical,
+    section = {"category": ("Categories", "/categories/"), "profession": ("Professions", "/professions/"),
+               "model": ("Models", "/models/"), "tag": ("Tags", "/tags/")}[kind]
+    noun = {"model": f"AI prompts for {name}", "profession": f"{name} AI prompts & workflows"}.get(kind, f"{name} AI prompts")
+    label = name.replace("-", " ") if kind == "tag" else name
+    desc = f"{len(prompts)} free {label} AI prompts" + (f" and {len(workflows)} step-by-step workflows" if workflows else "") + "."
+    desc += f" {blurb.rstrip('.')}." if blurb else " Browse, fill in the blanks, then copy or open in Claude or ChatGPT."
+    return page(f"{noun} · {SITE_NAME}", body, description=desc, canonical=canonical,
+                robots="noindex,follow" if kind == "tag" and len(prompts) < 3 else "",
+                ld=[breadcrumbs_ld([("Home", "/"), section, (name, canonical)])],
                 scripts=["filter.js"], active={"category": "categories", "profession": "professions"}.get(kind, ""))
 
 
@@ -456,7 +563,8 @@ def group_index(kind: str, title: str, blurb: str, tiles_html: str, canonical: s
     body = f"""<section class="banner" style="--h:250"><div class="container"><a class="crumb" href="{url()}">← Home</a>
 <h1>{e(title)}</h1><p>{e(blurb)}</p></div></section>
 <section class="section container"><div class="tiles">{tiles_html}</div></section>"""
-    return page(f"{title} · {SITE_NAME}", body, canonical=canonical, active=kind)
+    return page(f"{title} · {SITE_NAME}", body, description=f"{blurb} Browse free AI prompts on {SITE_NAME}.",
+                canonical=canonical, active=kind, ld=[breadcrumbs_ld([("Home", "/"), (title, canonical)])])
 
 
 def simple_index(kind: str, title: str, groups) -> str:
@@ -464,7 +572,10 @@ def simple_index(kind: str, title: str, groups) -> str:
                     for k, v in sorted(groups[kind].items(), key=lambda kv: -len(kv[1])))
     body = f"""<section class="banner" style="--h:220"><div class="container"><a class="crumb" href="{url()}">← Home</a><h1>{title}</h1></div></section>
 <section class="section container"><div class="chips">{items}</div></section>"""
-    return page(f"{title} · {SITE_NAME}", body, canonical=f"/{title.lower()}/")
+    what = "AI model" if kind == "model" else "tag"
+    return page(f"{title} · {SITE_NAME}", body, canonical=f"/{title.lower()}/",
+                description=f"Browse {len(groups[kind])} {what}s to find free AI prompts on {SITE_NAME}.",
+                ld=[breadcrumbs_ld([("Home", "/"), (title, f"/{title.lower()}/")])])
 
 
 def prompt_page(p: Prompt, profs: list[str], related: list[Prompt]) -> str:
@@ -519,8 +630,26 @@ def prompt_page(p: Prompt, profs: list[str], related: list[Prompt]) -> str:
   </aside>
 </div>
 <script type="application/json" id="prompt-data">{data.replace("</", "<\\/")}</script>"""
-    return page(f"{p.title} · {SITE_NAME}", body, description=p.description,
-                canonical=f"/p/{p.slug}/", scripts=["runner.js"])
+    canonical = f"/p/{p.slug}/"
+    lic = p.meta.get("license", "")
+    work = {"@context": "https://schema.org", "@type": "CreativeWork", "name": p.title, "headline": p.title,
+            "description": p.description, "genre": p.category, "keywords": ", ".join(p.tags),
+            "inLanguage": "en", "dateModified": modified(p), "learningResourceType": "AI prompt",
+            "isAccessibleForFree": True, "audience": [{"@type": "Audience", "audienceType": x} for x in profs]}
+    if lic:
+        work["license"] = LICENSE_URLS.get(lic, lic)
+    if p.meta.get("author") and p.meta.get("source") == "Community":
+        work["author"] = {"@type": "Person", "name": p.meta["author"]}
+    if site_url:
+        work["url"] = abs_url(canonical)
+        work["isPartOf"] = {"@type": "WebSite", "name": SITE_NAME, "url": abs_url("/")}
+    crumbs = breadcrumbs_ld([("Home", "/"), (p.category, f"/category/{slugify(p.category)}/"), (p.title, canonical)])
+    meta_desc = p.description if len(p.description) >= 90 else f"{p.description.rstrip('.')}. Free {p.category} AI prompt. {TAIL}"
+    title = f"{p.title} – AI Prompt · {SITE_NAME}"
+    if len(title) > 70:
+        title = f"{p.title} – AI Prompt"
+    return page(title, body, description=meta_desc,
+                canonical=canonical, scripts=["runner.js"], og_type="article", ld=[work, crumbs])
 
 
 def workflow_page(w: Workflow, related: list[Workflow]) -> str:
@@ -575,8 +704,21 @@ def workflow_page(w: Workflow, related: list[Workflow]) -> str:
   </aside>
 </div>
 <script type="application/json" id="workflow-data">{data.replace("</", "<\\/")}</script>"""
-    return page(f"{w.title} · {SITE_NAME}", body, description=w.description,
-                canonical=f"/w/{w.slug}/", scripts=["workflow.js"], active="workflows")
+    canonical = f"/w/{w.slug}/"
+    howto = {"@context": "https://schema.org", "@type": "HowTo", "name": w.title, "description": w.description,
+             "inLanguage": "en", "dateModified": modified(w), "keywords": ", ".join(w.tags),
+             "tool": [{"@type": "HowToTool", "name": "Claude, ChatGPT or another AI assistant"}],
+             "step": [{"@type": "HowToStep", "position": i, "name": st.title, "text": st.intro or st.title,
+                       **({"url": abs_url(canonical) + f"#step-{i}"} if site_url else {})}
+                      for i, st in enumerate(w.steps, 1)]}
+    if site_url:
+        howto["url"] = abs_url(canonical)
+    crumbs = breadcrumbs_ld([("Home", "/"), ("Workflows", "/workflows/"), (w.title, canonical)])
+    title = f"{w.title} – AI Workflow · {SITE_NAME}"
+    if len(title) > 70:
+        title = f"{w.title} – AI Workflow"
+    return page(title, body, description=w.description,
+                canonical=canonical, scripts=["workflow.js"], active="workflows", og_type="article", ld=[howto, crumbs])
 
 
 def workflows_index(workflows: list[Workflow]) -> str:
@@ -599,8 +741,11 @@ def workflows_index(workflows: list[Workflow]) -> str:
 <p>Chained prompts that take a whole job from start to finish. Fill in your inputs once, then run each step in order.</p></div></div>
 <span class="banner-count">{len(workflows)} workflows · {total} steps</span></div></section>
 <section class="section container"><div class="chips subnav">{jump}</div>{''.join(sections)}</section>"""
-    return page(f"Workflows · {SITE_NAME}", body, description="Step-by-step AI workflows for every profession.",
-                canonical="/workflows/", active="workflows")
+    return page(f"Step-by-step AI workflows · {SITE_NAME}", body,
+                description=(f"{len(workflows)} free step-by-step AI workflows that chain prompts together to finish whole tasks, "
+                             "from hiring to incident postmortems. Built for Claude, ChatGPT and other assistants."),
+                canonical="/workflows/", active="workflows",
+                ld=[breadcrumbs_ld([("Home", "/"), ("Workflows", "/workflows/")])])
 
 
 # --- community pages (Supabase) -------------------------------------------------
@@ -649,7 +794,7 @@ def submit_page(groups) -> str:
       <li>An exact output format (sections, tables, length)</li><li>Rules: don't invent facts, flag assumptions</li></ul></div>
   </aside>
 </section>"""
-    return page(f"Submit a prompt · {SITE_NAME}", body, description="Share a prompt with the community.",
+    return page(f"Submit a prompt · {SITE_NAME}", body, description=f"Share a prompt you use at work with the {SITE_NAME} community. Approved prompts are published free for everyone, with credit to you.",
                 canonical="/submit/", scripts=["submit.js"])
 
 
@@ -671,7 +816,7 @@ def requests_page() -> str:
     <p class="muted small">Requests appear after a quick moderation check.</p>
   </form>
 </section>"""
-    return page(f"Prompt requests · {SITE_NAME}", body, description="Request and upvote prompts.",
+    return page(f"Prompt requests · {SITE_NAME}", body, description=f"Can't find the prompt you need? Request it, or upvote other people's requests, and the {SITE_NAME} community will build the most wanted ones.",
                 canonical="/requests/", scripts=["requests.js"])
 
 
@@ -693,7 +838,8 @@ def privacy_page() -> str:
 <h2>Service providers</h2>
 <p>Data is stored with Supabase. The site is hosted on GitHub Pages. Page views are counted with GoatCounter, which doesn't use cookies or track you across sites.</p>
 </section>"""
-    return page(f"Privacy · {SITE_NAME}", body, canonical="/privacy/")
+    return page(f"Privacy · {SITE_NAME}", body, canonical="/privacy/",
+                description=f"What {SITE_NAME} stores on your device and on our servers, and why.")
 
 
 # --- main ------------------------------------------------------------------------
@@ -703,6 +849,7 @@ def main() -> int:
     wf_by_prof: dict[str, list[Workflow]] = defaultdict(list)
     for w in workflows:
         wf_by_prof[w.profession].append(w)
+    GIT_DATES.update(_git_dates())
     if DIST.exists():
         shutil.rmtree(DIST)
     shutil.copytree(STATIC, DIST / "assets")
@@ -791,11 +938,35 @@ def main() -> int:
     write("search-index.json", json.dumps(index, ensure_ascii=False, separators=(",", ":")))
 
     write("404.html", page(f"Not found · {SITE_NAME}",
-                           f'<section class="banner"><div class="container"><h1>Page not found</h1><p><a href="{url()}">Back to the library</a></p></div></section>'))
+                           f'<section class="banner"><div class="container"><h1>Page not found</h1><p><a href="{url()}">Back to the library</a></p></div></section>',
+                           noindex=True))
     if site_url:
-        locs = "".join(f"<url><loc>{e(site_url + p)}</loc></url>" for p in pages)
-        write("sitemap.xml", f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{locs}</urlset>')
-        write("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {site_url}/sitemap.xml\n")
+        # lastmod: a page changes when any prompt/workflow on it changes.
+        newest = max([modified(x) for x in (*prompts, *workflows)] or [""])
+        lastmod = {"/": newest, "/workflows/": max([modified(w) for w in workflows] or [newest])}
+        for p in prompts:
+            lastmod[f"/p/{p.slug}/"] = modified(p)
+        for w in workflows:
+            lastmod[f"/w/{w.slug}/"] = modified(w)
+        for kind in ("category", "profession", "model", "tag"):
+            for name, items in groups[kind].items():
+                extra = wf_by_prof.get(name, []) if kind == "profession" else []
+                lastmod[f"/{kind}/{slugify(name)}/"] = max(modified(x) for x in (*items, *extra))
+        # Model pages and tag pages with enough prompts to be useful on their own.
+        pages += [f"/model/{slugify(n)}/" for n in groups["model"]]
+        pages += [f"/tag/{slugify(n)}/" for n, items in groups["tag"].items() if len(items) >= 3]
+        pages += ["/models/", "/tags/"]
+        seen, rows = set(), []
+        for pth in pages:
+            if pth in seen:
+                continue
+            seen.add(pth)
+            mod = lastmod.get(pth, newest)
+            rows.append(f"  <url><loc>{e(abs_url(pth))}</loc>" + (f"<lastmod>{mod}</lastmod>" if mod else "") + "</url>")
+        write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n'
+              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(rows) + "\n</urlset>\n")
+        # Crawlers only read robots.txt at the domain root; this one matters if the site gets its own domain.
+        write("robots.txt", f"User-agent: *\nAllow: /\nDisallow: {base}admin/\n\nSitemap: {abs_url('/sitemap.xml')}\n")
 
     print(f"Built {len(prompts)} prompts, {len(workflows)} workflows, {len(groups['category'])} categories, "
           f"{len(groups['profession'])} professions -> {DIST.relative_to(ROOT)}/ (base {base})")

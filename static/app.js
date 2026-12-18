@@ -46,11 +46,20 @@
   toastEl.setAttribute("aria-live", "polite");
   document.body.appendChild(toastEl);
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, action) {
     toastEl.textContent = msg;
+    if (action) {
+      const a = document.createElement("a");
+      a.className = "toast-action";
+      a.href = action.href;
+      a.textContent = action.label;
+      if (action.onClick) a.addEventListener("click", action.onClick);
+      toastEl.append(" ", a);
+    }
+    toastEl.classList.toggle("has-action", !!action);
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), action ? 5000 : 2600);
   }
 
   // ---------- data ----------
@@ -92,8 +101,23 @@
     const on = !list.includes(slug);
     store.set("saved", on ? [slug, ...list] : list.filter((s) => s !== slug));
     refreshSaveButtons();
-    toast(on ? "Saved. Find it under ☆ in the header." : "Removed from saved.");
+    if (on) toast("Saved.", { href: `${base}#mine`, label: "View saved →", onClick: goToSaved });
+    else toast("Removed from saved.");
     emit("pa:saved");
+  }
+
+  // "View saved" from the toast: on the homepage close the preview and scroll to the saved list;
+  // elsewhere the link simply navigates to it.
+  function goToSaved(ev) {
+    const mine = document.getElementById("mine");
+    if (!mine) return;
+    ev.preventDefault();
+    toastEl.classList.remove("show");
+    const go = () => setTimeout(() => { mine.hidden = !saved().length; mine.scrollIntoView({ behavior: "smooth", block: "start" }); }, 30);
+    // Closing the preview steps back in history, which restores the old scroll position; scroll after it.
+    if (current !== null && history.state?.drawer) window.addEventListener("popstate", go, { once: true });
+    else go();
+    if (current !== null) { lastFocus = null; closeDrawer(); }
   }
 
   // ---------- copy (2) ----------
@@ -183,7 +207,10 @@
     drawer.querySelector("#drawer-copy").addEventListener("click", async () => {
       if (!data) return;
       const ok = await writeClipboard(compile());
-      toast(ok ? "Copied to clipboard." : "Couldn't copy. Select the text manually.");
+      const empty = data.variables.filter((v) => !values[v]?.trim()).length;
+      toast(!ok ? "Couldn't copy. Select the text manually."
+        : !filledAny() ? "Copied to clipboard."
+          : empty ? `Filled prompt copied. ${empty} field${empty === 1 ? " is" : "s are"} still empty.` : "Filled prompt copied.");
       if (ok) { addRecent(current); track(current, "copy"); }
     });
     for (const id of ["drawer-claude", "drawer-chatgpt"]) {
@@ -198,6 +225,7 @@
   function compile() {
     return data.body.replace(VAR_RE, (m, name) => values[name] || m);
   }
+  const filledAny = () => Object.values(values).some((v) => v && v.trim());
   function updateDrawer() {
     for (const el of $d("drawer-form").elements) values[el.name] = el.value;
     sessionStorage.setItem(varsKey(current), JSON.stringify(values));
@@ -208,6 +236,7 @@
       last = idx + m.length;
     });
     $d("drawer-output").innerHTML = html + esc(data.body.slice(last));
+    $d("drawer-copy").textContent = filledAny() ? "Copy filled prompt" : "Copy prompt";
     const q = encodeURIComponent(compile());
     const tooLong = q.length > 12000;
     $d("drawer-claude").hidden = $d("drawer-chatgpt").hidden = tooLong;
@@ -326,6 +355,37 @@
 
   // ---------- keyboard (10) ----------
   const typing = (el) => el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
+
+  // Header search is on every page. On the homepage it drives the main search box and stays hidden
+  // while that big box is on screen; elsewhere it submits to the homepage (?q=...#all).
+  const hq = document.getElementById("hq"), heroQ = document.getElementById("q");
+  const siteHeader = document.querySelector(".site-header");
+  if (hq && heroQ) {
+    new IntersectionObserver(([en]) => siteHeader.classList.toggle("hero-search-visible", en.isIntersecting),
+      { rootMargin: "-64px 0px 0px 0px" }).observe(heroQ);
+    const showResults = () => {
+      const all = document.getElementById("all"), r = all?.getBoundingClientRect();
+      if (r && (r.top > innerHeight * 0.6 || r.bottom < 120)) all.scrollIntoView({ block: "start" });
+    };
+    const sync = () => { heroQ.value = hq.value; heroQ.dispatchEvent(new Event("input")); showResults(); };
+    hq.value = new URLSearchParams(location.search).get("q") || "";
+    hq.addEventListener("input", sync);
+    hq.form.addEventListener("submit", (ev) => { ev.preventDefault(); sync(); });
+    heroQ.addEventListener("input", () => { if (document.activeElement !== hq) hq.value = heroQ.value; });
+  }
+  // "/" (when not typing) or Ctrl/Cmd+K (anywhere) jumps to search.
+  const isMac = /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent);
+  if (hq) hq.title = `Search (press / or ${isMac ? "⌘K" : "Ctrl K"})`;
+  document.addEventListener("keydown", (ev) => {
+    const slash = ev.key === "/" && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !typing(document.activeElement);
+    const cmdK = (ev.key === "k" || ev.key === "K") && (isMac ? ev.metaKey : ev.ctrlKey) && !ev.altKey && !ev.shiftKey;
+    if (!(slash || cmdK) || !hq) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (current !== null) { lastFocus = null; closeDrawer(); }
+    const target = heroQ && siteHeader.classList.contains("hero-search-visible") ? heroQ : hq;
+    setTimeout(() => { target.focus(); target.select(); }, 0);
+  });
   const visibleCards = () => [...document.querySelectorAll(".card")].filter((c) => c.offsetParent !== null);
   document.addEventListener("keydown", (ev) => {
     if (current !== null) {

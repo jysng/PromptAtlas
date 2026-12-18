@@ -256,12 +256,6 @@
   });
   document.querySelectorAll(".hero .pill[data-q]").forEach((b) =>
     b.addEventListener("click", () => { q.value = b.dataset.q; render(); $("all").scrollIntoView({ behavior: "smooth" }); }));
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "/" && document.activeElement !== q && !/^(input|textarea|select)$/i.test(document.activeElement.tagName)
-        && !document.body.classList.contains("drawer-open")) {
-      ev.preventDefault(); q.focus(); q.select();
-    }
-  });
   more.addEventListener("click", renderMore);
   document.addEventListener("pa:role", () => render({ keepUrl: true }));
 

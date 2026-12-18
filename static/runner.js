@@ -49,6 +49,8 @@
     });
     html += esc(body.slice(last));
     out.innerHTML = html;
+    const filled = variables.filter((v) => values[v] && values[v].trim()).length;
+    copyBtn.textContent = filled ? "Copy filled prompt" : "Copy prompt";
     const q = encodeURIComponent(compile());
     // Very long prompts exceed practical URL limits; fall back to copy-only.
     const tooLong = q.length > 12000;
@@ -63,7 +65,9 @@
   copyBtn.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(compile());
-      status.textContent = "Copied!";
+      const empty = variables.filter((v) => !(values[v] && values[v].trim())).length;
+      status.textContent = empty === variables.length ? "Copied!"
+        : empty ? `Filled prompt copied. ${empty} field${empty === 1 ? " is" : "s are"} still empty.` : "Filled prompt copied!";
     } catch {
       status.textContent = "Copy failed — select the text manually.";
     }
