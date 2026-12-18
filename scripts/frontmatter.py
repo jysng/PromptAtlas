@@ -149,3 +149,47 @@ def parse_workflow(path: Path) -> Workflow:
 
 def load_workflows() -> list[Workflow]:
     return [parse_workflow(p) for p in sorted(WORKFLOWS_DIR.glob("*.md"))] if WORKFLOWS_DIR.exists() else []
+
+
+# --- example outputs ---------------------------------------------------------------
+# content/examples/<slug>.md holds an illustrative run of the prompt or workflow with that slug:
+#
+#   ## Input: variable_name      (one section per variable, in any order)
+#   value text…
+#
+#   ## Output                    (last section; may contain its own Markdown headings)
+#   the AI's answer, in Markdown…
+EXAMPLES_DIR = ROOT / "content" / "examples"
+EX_INPUT_RE = re.compile(r"^##\s+Input:\s*([a-zA-Z_][a-zA-Z0-9_]*)[ \t]*$", re.M)
+EX_OUTPUT_RE = re.compile(r"^##\s+Output[ \t]*$", re.M)
+
+
+@dataclass
+class Example:
+    path: Path
+    slug: str
+    inputs: dict[str, str]
+    output: str
+
+
+def parse_example(path: Path) -> Example:
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    out = EX_OUTPUT_RE.search(text)
+    if not out:
+        raise FrontmatterError(f"{path.name}: missing '## Output' section")
+    head, output = text[:out.start()], text[out.end():].strip("\n")
+    parts = EX_INPUT_RE.split(head)
+    if parts[0].strip():
+        raise FrontmatterError(f"{path.name}: text before the first '## Input:' section")
+    inputs: dict[str, str] = {}
+    for name, value in zip(parts[1::2], parts[2::2]):
+        if name in inputs:
+            raise FrontmatterError(f"{path.name}: duplicate '## Input: {name}'")
+        inputs[name] = value.strip("\n").rstrip()
+    return Example(path=path, slug=path.stem, inputs=inputs, output=output.rstrip())
+
+
+def load_examples() -> dict[str, Example]:
+    if not EXAMPLES_DIR.exists():
+        return {}
+    return {p.stem: parse_example(p) for p in sorted(EXAMPLES_DIR.glob("*.md")) if p.name != "README.md"}

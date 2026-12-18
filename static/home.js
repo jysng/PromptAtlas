@@ -8,6 +8,79 @@
   const pick = $("role-pick"), set = $("role-set");
   let bySlug = {};
 
+  // ---------- hero demo: blanks type themselves in, then "Copied" ----------
+  const demo = $("hero-demo");
+  if (demo) {
+    const marks = [...demo.querySelectorAll("mark[data-fill]")];
+    const copyEl = demo.querySelector(".demo-copy");
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const fillAll = () => { marks.forEach((m) => { m.textContent = m.dataset.fill; m.className = "is-filled"; }); copyEl.textContent = "Copy filled prompt"; };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) fillAll();
+    else {
+      let visible = false;
+      new IntersectionObserver(([en]) => { visible = en.isIntersecting; }).observe(demo);
+      (async () => {
+        for (;;) {
+          marks.forEach((m) => { m.textContent = m.dataset.ph; m.className = "mark-empty"; });
+          copyEl.textContent = "Copy prompt";
+          copyEl.classList.remove("is-copied");
+          await sleep(1400);
+          while (!visible || document.hidden || !demo.offsetParent) await sleep(600);
+          for (const m of marks) {
+            m.className = "is-typing";
+            m.textContent = "";
+            for (const ch of m.dataset.fill) { m.textContent += ch; await sleep(34); }
+            m.className = "is-filled";
+            copyEl.textContent = "Copy filled prompt";
+            await sleep(420);
+          }
+          await sleep(700);
+          copyEl.classList.add("is-copied");
+          copyEl.textContent = "✓ Copied";
+          await sleep(2800);
+        }
+      })();
+    }
+  }
+
+  // ---------- category chips: show the top few, "+N more" reveals the rest ----------
+  const chipRow = $("cat-chips");
+  const SHOW_CHIPS = 7; // "All" + 6 categories
+  const allChips = chipRow ? chipRow.querySelectorAll(".fchip[data-cat]") : [];
+  if (allChips.length > SHOW_CHIPS) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "fchip fchip-more";
+    more.textContent = `+${allChips.length - SHOW_CHIPS} more`;
+    more.addEventListener("click", () => { chipRow.classList.remove("is-collapsed"); more.remove(); });
+    chipRow.classList.add("is-collapsed");
+    chipRow.append(more);
+    // If the page opened on a hidden category (?category=…), show them all.
+    if ([...allChips].slice(SHOW_CHIPS).some((c) => c.classList.contains("is-on"))) more.click();
+  }
+
+  // ---------- Browse tabs: by task | by role ----------
+  const tabs = [...document.querySelectorAll("#browse [data-tab]")];
+  function showTab(name, focus = false) {
+    tabs.forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.setAttribute("aria-selected", on);
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    });
+    document.querySelectorAll("#browse [data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== name; });
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => showTab(t.dataset.tab));
+    t.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+      ev.preventDefault();
+      showTab(tabs[(i + (ev.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length].dataset.tab, true);
+    });
+  });
+  if (tabs.length) showTab(profs[PA.role()] ? "role" : "task");
+  document.addEventListener("pa:role", () => tabs.length && showTab(profs[PA.role()] ? "role" : "task"));
+
   // ---------- role picker ----------
   function applyRole() {
     const role = PA.role();

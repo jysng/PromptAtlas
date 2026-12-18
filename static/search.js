@@ -109,7 +109,7 @@
     renderMore();
     renderActive();
     renderEmpty(ts);
-    chipsEl.querySelectorAll(".fchip").forEach((c) => {
+    chipsEl.querySelectorAll(".fchip[data-cat]").forEach((c) => {
       const on = c.dataset.cat === state.cat;
       c.classList.toggle("is-on", on);
       c.setAttribute("aria-pressed", on);
@@ -243,7 +243,7 @@
     render();
   }
   chipsEl.addEventListener("click", (ev) => {
-    const c = ev.target.closest(".fchip");
+    const c = ev.target.closest(".fchip[data-cat]");
     if (c) setCat(c.dataset.cat === state.cat ? "" : c.dataset.cat);
   });
   document.addEventListener("click", (ev) => {

@@ -33,7 +33,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from frontmatter import PREV, ROOT, Prompt, Workflow, load_all, load_workflows, slugify  # noqa: E402
+from frontmatter import Example, load_examples, PREV, ROOT, Prompt, Workflow, load_all, load_workflows, slugify  # noqa: E402
 from taxonomy import (CATEGORY_META, FEATURED, PROFESSION_META, PROFESSIONS, QUICK_SEARCHES,  # noqa: E402
                       category_meta, professions_for)
 
@@ -109,6 +109,122 @@ def _git_dates() -> dict[str, str]:
 
 
 GIT_DATES: dict[str, str] = {}
+EXAMPLES: dict[str, "Example"] = {}  # slug -> example output (content/examples), loaded in main()
+
+
+# --- tiny Markdown renderer for example outputs (headings, lists, tables, code, quotes, emphasis) ---
+_LIST_RE = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+(.*)")
+
+
+def md_inline(text: str) -> str:
+    s = e(text, quote=False)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"(?<![*\w])\*(?!\s)([^*\n]+?)\*(?!\w)", r"<em>\1</em>", s)
+    return s
+
+
+def md_to_html(text: str) -> str:
+    lines, out, i = text.split("\n"), [], 0
+    starts_block = re.compile(r"^\s*(([-*+]|\d+[.)])\s|#{1,6}\s|```|>|\|)")
+    while i < len(lines):
+        ln, st = lines[i], lines[i].strip()
+        if not st:
+            i += 1
+            continue
+        if st.startswith("```"):
+            j, buf = i + 1, []
+            while j < len(lines) and not lines[j].strip().startswith("```"):
+                buf.append(lines[j])
+                j += 1
+            out.append(f"<pre><code>{e(chr(10).join(buf), quote=False)}</code></pre>")
+            i = j + 1
+            continue
+        m = re.match(r"(#{1,6})\s+(.*)", st)
+        if m:
+            lvl = min(len(m.group(1)) + 2, 6)
+            out.append(f"<h{lvl}>{md_inline(m.group(2))}</h{lvl}>")
+            i += 1
+            continue
+        if re.fullmatch(r"(-{3,}|\*{3,}|_{3,})", st):
+            out.append("<hr>")
+            i += 1
+            continue
+        if st.startswith("|") and i + 1 < len(lines) and re.match(r"^\|?\s*:?-{2,}", lines[i + 1].strip()):
+            rows, j = [], i
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                rows.append(lines[j].strip())
+                j += 1
+            cells = lambda r: [  # noqa: E731  (split on unescaped pipes; "\|" is a literal pipe)
+                c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", r.strip().removeprefix("|").removesuffix("|"))
+            ]
+            head = "".join(f"<th>{md_inline(c)}</th>" for c in cells(rows[0]))
+            body = "".join("<tr>" + "".join(f"<td>{md_inline(c)}</td>" for c in cells(r)) + "</tr>" for r in rows[2:])
+            out.append(f'<div class="md-table"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
+            i = j
+            continue
+        if st.startswith(">"):
+            buf = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                buf.append(lines[i].strip()[1:].strip())
+                i += 1
+            out.append(f"<blockquote>{'<br>'.join(md_inline(b) for b in buf)}</blockquote>")
+            continue
+        lm = _LIST_RE.match(ln)
+        if lm:
+            base, ordered = len(lm.group(1)), lm.group(2)[0].isdigit()
+            items: list[list] = []
+            while i < len(lines):
+                m2 = _LIST_RE.match(lines[i])
+                if m2 and len(m2.group(1)) <= base + 1 and m2.group(2)[0].isdigit() == ordered:
+                    items.append([m2.group(3)])
+                elif m2 and len(m2.group(1)) > base + 1 and items:
+                    items[-1].append(m2.group(3))  # nested item
+                elif items and lines[i].startswith(" ") and lines[i].strip() and not m2:
+                    items[-1][0] += " " + lines[i].strip()  # wrapped continuation
+                else:
+                    break
+                i += 1
+            tag = "ol" if ordered else "ul"
+            lis = "".join(f"<li>{md_inline(it[0])}" + (f"<ul>{''.join(f'<li>{md_inline(x)}</li>' for x in it[1:])}</ul>" if len(it) > 1 else "")
+                          + "</li>" for it in items)
+            out.append(f"<{tag}>{lis}</{tag}>")
+            continue
+        buf = [st]
+        i += 1
+        while i < len(lines) and lines[i].strip() and not starts_block.match(lines[i]):
+            buf.append(lines[i].strip())
+            i += 1
+        out.append(f"<p>{'<br>'.join(md_inline(b) for b in buf)}</p>")
+    return "\n".join(out)
+
+
+def human_var(name: str) -> str:
+    return name.replace("_", " ").strip().capitalize()
+
+
+def example_section(slug: str, variables: list[str], kind: str = "prompt") -> str:
+    ex = EXAMPLES.get(slug)
+    if not ex:
+        return ""
+    rows = "".join(f'<div class="ex-input"><dt>{e(human_var(v))}</dt><dd>{e(ex.inputs[v])}</dd></div>'
+                   for v in variables if v in ex.inputs)
+    inputs = (f"""<div class="ex-inputs"><h3>Inputs used</h3><dl>{rows}</dl>
+      <button type="button" class="btn btn-ghost btn-sm js-only" data-try-example>✨ Try with these inputs</button></div>""" if rows else "")
+    what = "the final result of the workflow" if kind == "workflow" else "a sample answer"
+    data = json.dumps(ex.inputs, ensure_ascii=False).replace("</", "<\\/")
+    return f"""<section class="panel example" id="example">
+  <div class="panel-head"><h2>📄 Example output</h2><span class="muted">Illustrative: {what}. Real answers vary by model and input.</span></div>
+  <div class="ex-grid{'' if rows else ' ex-grid-solo'}">
+    {inputs}
+    <div class="ex-output">
+      <div class="ex-answer-head"><span class="ex-avatar" aria-hidden="true">✨</span>AI answer</div>
+      <div class="md ex-md">{md_to_html(ex.output)}</div>
+      <button type="button" class="link-btn ex-expand js-only" hidden>Show the full example ↓</button>
+    </div>
+  </div>
+  <script type="application/json" id="example-data">{data}</script>
+</section>"""
 
 
 def modified(item) -> str:
@@ -256,17 +372,30 @@ def community_bits(kind: str, slug: str) -> tuple[str, str, str]:
             f'data-report-kind="{kind}" data-report-slug="{slug}">Report a problem with this {kind}</button></div>')
 
 
-def card(p: Prompt) -> str:
+def excerpt_html(body: str, limit: int = 260) -> str:
+    """First few lines of a prompt for card previews, with {{blanks}} highlighted."""
+    # Skip markdown headings and blank lines so the excerpt shows actual instructions.
+    text = "\n".join(ln.rstrip() for ln in body.strip().splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0] + " …"
+    return re.sub(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}", lambda m: f"<mark>{{{{{m.group(1)}}}}}</mark>", e(text))
+
+
+def card(p: Prompt, featured: bool = False) -> str:
+    # Same markup as cardHTML() in static/app.js (the featured excerpt is server-only).
     icon, hue, _ = category_meta(p.category)
     nvars = len(p.variables or p.used_vars)
     vars_txt = f"{nvars} variable{'s' if nvars != 1 else ''}" if nvars else "Ready to use"
     src = f'⏱ Saves {e(p.meta["time_saved"])}' if p.meta.get("time_saved") else e(p.meta.get("source", "Original"))
     search = e(f"{p.title} {p.description} {' '.join(p.tags)}".lower())
-    return f"""<article class="card" style="--h:{hue}" data-slug="{p.slug}" data-search="{search}" tabindex="-1">
+    pick = '<b class="pick" title="Written and tested by the PromptAtlas team">⭐ Editor\'s pick</b> · ' if not p.meta.get("source") else ""
+    extra = f'<pre class="card-excerpt" aria-hidden="true">{excerpt_html(p.body)}</pre>' if featured else ""
+    return f"""<article class="card{' card-feature' if featured else ''}" style="--h:{hue}" data-slug="{p.slug}" data-search="{search}" tabindex="-1">
   <div class="card-top"><span class="card-icon">{icon}</span><span class="card-cat">{e(p.category)}</span>{card_actions(p.slug)}</div>
   <h3><a href="{url(f'p/{p.slug}/')}">{e(p.title)}</a></h3>
   <p>{e(p.description)}</p>
-  <div class="card-meta"><span>{vars_txt}</span><span>{src}</span></div>
+  {extra}
+  <div class="card-meta"><span>{pick}{vars_txt}</span><span>{src}</span></div>
 </article>"""
 
 
@@ -427,6 +556,35 @@ def home_workflows(workflows: list[Workflow]) -> str:
 
 
 # --- pages ---------------------------------------------------------------------
+DEMO_SLUG = "cold-email-rewrite"
+DEMO_VALUES = {"recipient_role": "VP of Engineering", "goal": "book a 20-minute demo next week",
+               "draft_email": "Hi Sam, I saw your team is scaling on-call. We help SRE teams cut pages by 40%…"}
+
+
+def hero_demo(prompts: list[Prompt]) -> str:
+    """Animated example card in the hero: blanks fill themselves in, then "Copied" (see home.js)."""
+    p = next((x for x in prompts if x.slug == DEMO_SLUG), None)
+    if not p:
+        return ""
+    lines = p.body.strip().splitlines()[:10]
+    text = e("\n".join(lines).rstrip())
+
+    def blank(m):
+        name = m.group(1)
+        ph = "{{" + name + "}}"
+        return f'<mark class="mark-empty" data-ph="{e(ph)}" data-fill="{e(DEMO_VALUES.get(name, name))}">{e(ph)}</mark>'
+    text = re.sub(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}", blank, text)
+    icon, hue, _ = category_meta(p.category)
+    return f"""<div class="hero-demo js-only" id="hero-demo" style="--h:{hue}">
+      <div class="demo-chrome"><i></i><i></i><i></i><span>See how it works</span></div>
+      <div class="demo-top"><span class="card-icon">{icon}</span><span class="card-cat">{e(p.category)}</span></div>
+      <h3>{e(p.title)}</h3>
+      <pre class="demo-body" aria-hidden="true">{text}</pre>
+      <div class="demo-actions"><span class="btn btn-primary btn-sm demo-copy">Copy prompt</span>
+        <a class="btn btn-ghost btn-sm" href="{url(f'p/{p.slug}/')}">Try it yourself →</a></div>
+    </div>"""
+
+
 def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: dict[str, list[str]],
                workflows: list[Workflow] = ()) -> str:
     prof_opts = "".join(f'<option value="{e(k)}">{e(k)}</option>'
@@ -441,8 +599,10 @@ def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: 
     prof_meta = [{"name": name, "icon": icon, "hue": hue, "slug": slugify(name), "categories": pcats}
                  for name, icon, hue, _, pcats, _ in PROFESSIONS if len(groups["profession"].get(name, [])) >= 5]
     meta = json.dumps({"categories": cat_meta, "professions": prof_meta, "quick": QUICK_SEARCHES}, ensure_ascii=False)
-    body = f"""<section class="hero">
-  <div class="container">
+    demo = hero_demo(prompts)
+    body = f"""<section class="hero{' hero-has-demo' if demo else ''}">
+  <div class="container hero-grid">
+    <div class="hero-main">
     <span class="eyebrow">✨ {len(prompts):,} enterprise-grade prompts · free &amp; open source</span>
     <h1>Find the right prompt<br><span class="grad">for the work you do.</span></h1>
     <p class="hero-sub">Curated prompts for engineers, analysts, marketers, managers and more. Search, fill in the blanks, then copy or open in Claude or ChatGPT.</p>
@@ -455,6 +615,8 @@ def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: 
     </div>
     <div class="fchips swipe" id="cat-chips" role="group" aria-label="Filter by category">{cat_chips}</div>
     <div class="pills"><span>Popular:</span>{quick}</div>
+    </div>
+    {demo}
   </div>
 </section>
 
@@ -464,15 +626,23 @@ def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: 
 
 {mine_section()}
 
-<section class="section container" data-browse>
-  <div class="section-head"><div><h2>Browse by category</h2><p>Prompts grouped by the kind of task.</p></div><a class="link-more" href="{url('categories/')}">All categories →</a></div>
-  <div class="tiles swipe-tiles" id="category-tiles">{category_tiles(groups)}</div>
-</section>
-
-<section class="section section-alt" data-browse>
+<section class="section section-alt" data-browse id="browse">
   <div class="container">
-    <div class="section-head"><div><h2>Browse by profession</h2><p>Start from your role. We'll show the prompts people in that job use most.</p></div><a class="link-more" href="{url('professions/')}">All professions →</a></div>
-    <div class="tiles swipe-tiles" id="profession-tiles">{profession_tiles(groups)}</div>
+    <div class="section-head"><div><h2>Browse the library</h2><p>Start from the kind of task, or from the job you do.</p></div>
+      <div class="tabs js-only" role="tablist" aria-label="Browse by">
+        <button type="button" role="tab" id="tab-task" data-tab="task" aria-controls="panel-task" aria-selected="true">📂 By task</button>
+        <button type="button" role="tab" id="tab-role" data-tab="role" aria-controls="panel-role" aria-selected="false">👤 By role</button>
+      </div></div>
+    <div class="tab-panel" id="panel-task" data-panel="task" role="tabpanel" aria-labelledby="tab-task">
+      <h3 class="panel-title">By task</h3>
+      <div class="tiles swipe-tiles" id="category-tiles">{category_tiles(groups)}</div>
+      <p class="tab-more"><a class="link-more" href="{url('categories/')}">All {len(groups['category'])} categories →</a></p>
+    </div>
+    <div class="tab-panel" id="panel-role" data-panel="role" role="tabpanel" aria-labelledby="tab-role">
+      <h3 class="panel-title">By role</h3>
+      <div class="tiles swipe-tiles" id="profession-tiles">{profession_tiles(groups)}</div>
+      <p class="tab-more"><a class="link-more" href="{url('professions/')}">All {len(groups['profession'])} professions →</a></p>
+    </div>
   </div>
 </section>
 
@@ -482,7 +652,7 @@ def index_page(prompts: list[Prompt], groups, featured: list[Prompt], profs_of: 
 
 <section class="section container" data-browse>
   <div class="section-head"><div><h2>Most-used tasks</h2><p>Coding, writing, summarizing and analysis are the top ways people use AI at work.</p></div></div>
-  <div class="grid" id="featured">{''.join(card(p) for p in featured)}</div>
+  <div class="grid grid-feature" id="featured">{''.join(card(p, featured=i < 2) for i, p in enumerate(featured))}</div>
 </section>
 
 <section class="section container" id="all">
@@ -587,48 +757,65 @@ def prompt_page(p: Prompt, profs: list[str], related: list[Prompt]) -> str:
         src = e(p.meta["source"])
         if p.meta.get("source_url"):
             src = f'<a href="{e(p.meta["source_url"])}" rel="noopener">{src}</a>'
-        src_html = f"""<div class="aside-block"><h4>Source</h4><dl>
-<dt>From</dt><dd>{src}</dd><dt>Author</dt><dd>{e(p.meta.get('author', 'unknown'))}</dd>
-<dt>License</dt><dd>{e(p.meta.get('license', 'see source'))}</dd></dl></div>"""
+        author = p.meta.get("author", "")
+        by = f' <span class="muted">by {e(author)}</span>' if author and author.lower() != "unknown" else ""
+        src_html = f'<div class="pd-item"><span class="pd-label">Source</span><span>{src}{by}</span></div>'
+        if p.meta.get("license"):
+            src_html += f'<div class="pd-item"><span class="pd-label">License</span><span>{e(p.meta["license"])}</span></div>'
     verified = f'<span class="badge">✓ Verified {e(p.meta["verified_date"])}</span>' if p.meta.get("verified_date") else ""
     if p.meta.get("time_saved"):
         verified = f'<span class="badge badge-time">⏱ Saves {e(p.meta["time_saved"])}</span>' + verified
     prof_chips = "".join(chip("profession", x) for x in profs)
-    rel = "".join(f'<li><a href="{url(f"p/{r.slug}/")}">{e(r.title)}</a></li>' for r in related)
-    stat_line, fb_mount, report = community_bits("prompt", p.slug)
+    rel_cards = "".join(card(r) for r in related)
+    stat_line, fb_mount, _ = community_bits("prompt", p.slug)
+    report = (f'<button type="button" class="link-btn pd-report js-only" data-report-kind="prompt" data-report-slug="{p.slug}">'
+              f'⚑ Report a problem</button>') if COMMUNITY else ""
     body = f"""<section class="prompt-hero" style="--h:{hue}">
   <div class="container">
     <nav class="crumbs"><a href="{url()}">Home</a><span>/</span><a href="{url(f'category/{slugify(p.category)}/')}">{icon} {e(p.category)}</a></nav>
     <h1>{e(p.title)}</h1>
     <p class="lead">{e(p.description)}</p>
-    <div class="chips">{verified}{''.join(chip('model', m) for m in p.models)}{''.join(chip('tag', t) for t in p.tags)}</div>
+    <div class="chips">{verified}{'<a class="badge badge-ex" href="#example">📄 See example output</a>' if p.slug in EXAMPLES else ''}{''.join(chip('model', m) for m in p.models)}{''.join(chip('tag', t) for t in p.tags)}</div>
     {stat_line}
   </div>
 </section>
-<div class="container prompt-layout">
+<div class="container prompt-layout prompt-layout-wide">
   <div class="wf-main">
-  <section class="runner panel" id="runner">
-    <div class="panel-head"><h2>1 · Fill in variables</h2><span class="muted">{len(variables)} field{'s' if len(variables) != 1 else ''}</span></div>
-    <form id="runner-form" class="runner-form"></form>
-    <div class="panel-head"><h2>2 · Your prompt</h2></div>
-    <pre id="runner-output" class="prompt-body">{e(p.body)}</pre>
-    <div class="actions">
-      <button type="button" id="copy-btn" class="btn btn-primary">Copy prompt</button>
-      <a id="open-claude" class="btn btn-ghost" target="_blank" rel="noopener">Open in Claude ↗</a>
-      <a id="open-chatgpt" class="btn btn-ghost" target="_blank" rel="noopener">Open in ChatGPT ↗</a>
-      <span id="copy-status" class="muted" aria-live="polite"></span>
+  <section class="runner panel{'' if variables else ' runner-novars'}" id="runner">
+    {f"""<div class="runner-inputs">
+      <div class="panel-head"><h2>1 · Fill in the blanks</h2><span class="muted">{len(variables)} field{'s' if len(variables) != 1 else ''}</span></div>
+      <form id="runner-form" class="runner-form"></form>
+    </div>""" if variables else ''}
+    <div class="runner-preview">
+      <div class="panel-head"><h2>{'2 · Your prompt' if variables else 'Your prompt'}</h2><span class="muted">{'Updates as you type' if variables else 'Ready to use, no blanks to fill'}</span></div>
+      <pre id="runner-output" class="prompt-body">{e(p.body)}</pre>
+      <div class="runner-bar">
+        {('<div class="fill-progress js-only"><div class="fill-bar"><span id="fill-bar"></span></div><button type="button" class="link-btn" id="fill-next"></button>'
+          + ('<button type="button" class="link-btn fill-example" data-try-example>✨ Try with example</button>' if p.slug in EXAMPLES else '') + '</div>') if variables else ''}
+        <div class="actions">
+          <button type="button" id="copy-btn" class="btn btn-primary">Copy prompt</button>
+          <a id="open-claude" class="btn btn-ghost" target="_blank" rel="noopener"><span class="hide-sm">Open in </span>Claude ↗</a>
+          <a id="open-chatgpt" class="btn btn-ghost" target="_blank" rel="noopener"><span class="hide-sm">Open in </span>ChatGPT ↗</a>
+        </div>
+        <span id="copy-status" class="muted copy-status" aria-live="polite"></span>
+      </div>
     </div>
   </section>
+  {example_section(p.slug, variables)}
   {fb_mount}
   </div>
-  <aside class="prompt-aside">
-    <div class="aside-block"><h4>Category</h4><div class="chips">{chip('category', p.category)}</div></div>
-    {f'<div class="aside-block"><h4>Great for</h4><div class="chips">{prof_chips}</div></div>' if profs else ''}
+  <section class="prompt-details" aria-label="About this prompt">
+    <div class="pd-item"><span class="pd-label">Category</span><div class="chips">{chip('category', p.category)}</div></div>
+    {f'<div class="pd-item"><span class="pd-label">Great for</span><div class="chips">{prof_chips}</div></div>' if profs else ''}
     {src_html}
-    {f'<div class="aside-block"><h4>Related prompts</h4><ul class="related">{rel}</ul></div>' if rel else ''}
     {report}
-  </aside>
+  </section>
 </div>
+{f"""<section class="container related-section">
+  <div class="section-head"><div><h2>More like this</h2><p>Other {e(p.category)} prompts people use.</p></div>
+    <a class="link-more" href="{url(f'category/{slugify(p.category)}/')}">All {e(p.category)} prompts →</a></div>
+  <div class="grid">{rel_cards}</div>
+</section>""" if rel_cards else ''}
 <script type="application/json" id="prompt-data">{data.replace("</", "<\\/")}</script>"""
     canonical = f"/p/{p.slug}/"
     lic = p.meta.get("license", "")
@@ -681,7 +868,7 @@ def workflow_page(w: Workflow, related: list[Workflow]) -> str:
     <nav class="crumbs"><a href="{url()}">Home</a><span>/</span><a href="{url('workflows/')}">Workflows</a><span>/</span><a href="{url(f'profession/{slugify(w.profession)}/')}">{picon} {e(w.profession)}</a></nav>
     <h1>{e(w.title)}</h1>
     <p class="lead">{e(w.description)}</p>
-    <div class="chips"><span class="badge badge-time">⏱ Saves {e(w.meta.get('time_saved', ''))}</span><span class="badge badge-wf">🔗 {len(w.steps)}-step workflow</span>{''.join(chip('tag', t) for t in w.tags)}</div>
+    <div class="chips"><span class="badge badge-time">⏱ Saves {e(w.meta.get('time_saved', ''))}</span><span class="badge badge-wf">🔗 {len(w.steps)}-step workflow</span>{'<a class="badge badge-ex" href="#example">📄 See example output</a>' if w.slug in EXAMPLES else ''}{''.join(chip('tag', t) for t in w.tags)}</div>
     {stat_line}
   </div>
 </section>
@@ -694,6 +881,7 @@ def workflow_page(w: Workflow, related: list[Workflow]) -> str:
       <div class="wf-progress js-only"><div class="wf-bar"><span id="wf-bar"></span></div><span id="wf-progress-text">0 of {len(w.steps)} steps done</span></div>
     </section>
     <ol class="wf-steps-list">{''.join(steps_html)}</ol>
+    {example_section(w.slug, w.variables, "workflow")}
     {fb_mount}
   </div>
   <aside class="prompt-aside">
@@ -850,6 +1038,7 @@ def main() -> int:
     for w in workflows:
         wf_by_prof[w.profession].append(w)
     GIT_DATES.update(_git_dates())
+    EXAMPLES.update(load_examples())
     if DIST.exists():
         shutil.rmtree(DIST)
     shutil.copytree(STATIC, DIST / "assets")

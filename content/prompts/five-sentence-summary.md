@@ -1,6 +1,6 @@
 ---
 title: "Five-Sentence Summary"
-description: "Acts as an all-knowing AI with a 476 you.Q. Creates concise summaries of--or answers to--arbitrary input at 5 different levels of depth: 5 words, 4 words, 3 words, 2 words, and 1 word."
+description: "Acts as an all-knowing AI with a 476 I.Q. Creates concise summaries of--or answers to--arbitrary input at 5 different levels of depth: 5 words, 4 words, 3 words, 2 words, and 1 word."
 category: "Writing & Editing"
 models: ["Any LLM"]
 tags: ["fabric"]

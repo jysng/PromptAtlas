@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from frontmatter import PREV, PROMPTS_DIR, SLUG_RE, WORKFLOWS_DIR, FrontmatterError, parse_file, parse_workflow  # noqa: E402
+from frontmatter import (EXAMPLES_DIR, PREV, PROMPTS_DIR, SLUG_RE, VAR_RE, WORKFLOWS_DIR, FrontmatterError,  # noqa: E402
+                         parse_example, parse_file, parse_workflow)
 from normalize import CANON  # noqa: E402
 
 REQUIRED = {"title": str, "description": str, "category": str, "models": list, "variables": list}
@@ -113,6 +114,36 @@ def check_workflow(path: Path, seen_slugs: dict, seen_titles: dict) -> list[str]
     return errs
 
 
+def check_examples(targets: dict[str, list[str]]) -> tuple[int, list[str]]:
+    """Each example must match a prompt/workflow slug, fill every variable exactly once, and have a real output."""
+    if not EXAMPLES_DIR.exists():
+        return 0, []
+    files = [f for f in sorted(EXAMPLES_DIR.glob("*.md")) if f.name != "README.md"]
+    errs = []
+    for f in files:
+        name = f.relative_to(EXAMPLES_DIR.parent)
+        try:
+            ex = parse_example(f)
+        except FrontmatterError as e:
+            errs.append(str(e))
+            continue
+        if ex.slug not in targets:
+            errs.append(f"{name}: no prompt or workflow with slug '{ex.slug}'")
+            continue
+        want = set(targets[ex.slug])
+        errs += [f"{name}: missing '## Input: {v}'" for v in sorted(want - set(ex.inputs))]
+        errs += [f"{name}: '## Input: {v}' is not a variable of this prompt" for v in sorted(set(ex.inputs) - want)]
+        errs += [f"{name}: input '{k}' is empty" for k, v in ex.inputs.items() if not v.strip()]
+        errs += [f"{name}: input '{k}' still contains a {{{{placeholder}}}}" for k, v in ex.inputs.items() if VAR_RE.search(v)]
+        if len(ex.output) < 300:
+            errs.append(f"{name}: output is too short ({len(ex.output)} chars; min 300)")
+        if len(ex.output) > 7000:
+            errs.append(f"{name}: output is too long ({len(ex.output)} chars; max 7000)")
+        if VAR_RE.search(ex.output):
+            errs.append(f"{name}: output contains a {{{{placeholder}}}}")
+    return len(files), errs
+
+
 EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF☀-➿]")
 
 
@@ -156,9 +187,18 @@ def main() -> int:
     wfiles = sorted(WORKFLOWS_DIR.glob("*.md")) if WORKFLOWS_DIR.exists() else []
     wslugs: dict = {}
     errors += [err for f in wfiles for err in check_workflow(f, wslugs, seen_titles)]
+    targets: dict[str, list[str]] = {}
+    for f, parse in [(f, parse_file) for f in files] + [(f, parse_workflow) for f in wfiles]:
+        try:
+            item = parse(f)
+        except FrontmatterError:
+            continue  # already reported above
+        targets[item.slug] = list(item.variables)
+    n_examples, ex_errors = check_examples(targets)
+    errors += ex_errors
     for err in errors:
         print(f"::error::{err}" if "GITHUB_ACTIONS" in __import__("os").environ else f"ERROR {err}")
-    print(f"Checked {len(files)} prompt files and {len(wfiles)} workflows: {len(errors)} error(s).")
+    print(f"Checked {len(files)} prompt files, {len(wfiles)} workflows and {n_examples} examples: {len(errors)} error(s).")
     return 1 if errors else 0
 
 

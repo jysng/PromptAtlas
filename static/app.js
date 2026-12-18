@@ -158,6 +158,40 @@
       <div class="card-meta"><span>${p.steps} steps</span><span>⏱ Saves ${esc(p.time)}</span></div>
     </article>`;
   }
+  // Badges: editor's pick (our own prompts) and, once usage stats load, "trending this week".
+  const TREND_MIN = 3;
+  const trendBadge = (n) => `<span class="cbadge cbadge-trend">🔥 ${n} uses this week</span>`;
+  function badgesHTML(p) {
+    const uses = window.PA?.stats?.[`prompt:${p.slug}`]?.uses_7d || 0;
+    return uses >= TREND_MIN ? `<div class="card-badges">${trendBadge(uses)}</div>` : "";
+  }
+  // Add trending badges to cards already on the page (server-rendered or rendered before stats loaded).
+  function decorateCards() {
+    const stats = window.PA?.stats;
+    if (!stats) return;
+    const ver = String(decorateCards.ver || 0);
+    document.querySelectorAll(".card[data-slug]").forEach((c) => {
+      if (c.dataset.decorated === ver) return;
+      c.dataset.decorated = ver;
+      const uses = stats[`prompt:${c.dataset.slug}`]?.uses_7d || 0;
+      if (uses < TREND_MIN || c.querySelector(".cbadge-trend")) return;
+      let row = c.querySelector(".card-badges");
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "card-badges";
+        c.querySelector(".card-meta").before(row);
+      }
+      row.insertAdjacentHTML("afterbegin", trendBadge(uses));
+    });
+  }
+  document.addEventListener("pa:stats", () => { decorateCards.ver = (decorateCards.ver || 0) + 1; decorateCards(); });
+  let decoQueued = false;
+  new MutationObserver(() => {
+    if (decoQueued || !window.PA?.stats) return;
+    decoQueued = true;
+    requestAnimationFrame(() => { decoQueued = false; decorateCards(); });
+  }).observe(document.body, { childList: true, subtree: true });
+
   function cardHTML(p) {
     if (p.kind === "workflow") return workflowCardHTML(p);
     const [icon, hue] = catMeta[p.category] || ["📁", 220];
@@ -167,7 +201,8 @@
       <div class="card-top"><span class="card-icon">${icon}</span><span class="card-cat">${esc(p.category)}</span><span class="card-actions"><button type="button" class="icon-btn" data-copy-slug="${p.slug}" aria-label="Copy prompt" title="Copy prompt (c)">${COPY_SVG}</button><button type="button" class="icon-btn save-btn" data-save-slug="${p.slug}" aria-label="${on ? "Remove from saved" : "Save prompt"}" aria-pressed="${on}" title="${on ? "Remove from saved (s)" : "Save (s)"}">${STAR_SVG}</button></span></div>
       <h3><a href="${base}p/${p.slug}/">${esc(p.title)}</a></h3>
       <p>${esc(p.description)}</p>
-      <div class="card-meta"><span>${vars}</span><span>${p.time ? `⏱ Saves ${esc(p.time)}` : esc(p.source)}</span></div>
+      ${badgesHTML(p)}
+      <div class="card-meta"><span>${p.source === "Original" ? `<b class="pick" title="Written and tested by the PromptAtlas team">⭐ Editor's pick</b> · ` : ""}${vars}</span><span>${p.time ? `⏱ Saves ${esc(p.time)}` : esc(p.source)}</span></div>
     </article>`;
   }
 
@@ -353,6 +388,48 @@
     document.addEventListener("focusin", (ev) => warm(slugOf(ev.target)));
   }
 
+  // Hover preview: after a short pause on a prompt card, show the first lines of the prompt.
+  if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    const peek = document.createElement("div");
+    peek.className = "peek";
+    peek.setAttribute("aria-hidden", "true");
+    document.body.appendChild(peek);
+    let peekTimer, peekCard = null;
+    const hidePeek = () => { clearTimeout(peekTimer); peekCard = null; peek.classList.remove("show"); };
+    const peekHTML = (body) => {
+      let t = body.trim().split("\n").filter((ln) => ln.trim() && !/^\s*#/.test(ln)).join("\n");
+      if (t.length > 420) t = t.slice(0, 420).replace(/\s+\S*$/, "") + " …";
+      return esc(t).replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, "<mark>{{$1}}</mark>");
+    };
+    function placePeek(card) {
+      const r = card.getBoundingClientRect();
+      const w = Math.max(r.width, 340);
+      const left = Math.min(Math.max(8, r.left), innerWidth - w - 8);
+      peek.style.width = `${w}px`;
+      peek.style.left = `${left}px`;
+      const below = innerHeight - r.bottom, h = peek.offsetHeight || 240;
+      peek.style.top = below > h + 16 || below > r.top ? `${r.bottom + 8}px` : `${Math.max(8, r.top - h - 8)}px`;
+    }
+    document.addEventListener("pointerover", (ev) => {
+      const card = ev.target.closest?.(".card[data-slug]");
+      if (card === peekCard) return;
+      hidePeek();
+      if (!card || card.closest(".drawer") || ev.target.closest(".card-actions")) return;
+      peekCard = card;
+      peekTimer = setTimeout(() => {
+        getPrompt(card.dataset.slug).then((d) => {
+          if (peekCard !== card || !card.matches(":hover")) return;
+          peek.innerHTML = `<div class="peek-head">Prompt preview</div><pre>${peekHTML(d.body)}</pre>`;
+          placePeek(card);
+          peek.classList.add("show");
+        }).catch(() => {});
+      }, 550);
+    }, { passive: true });
+    addEventListener("scroll", hidePeek, { passive: true });
+    document.addEventListener("pointerdown", hidePeek);
+    document.addEventListener("keydown", hidePeek);
+  }
+
   // ---------- keyboard (10) ----------
   const typing = (el) => el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
 
@@ -424,9 +501,34 @@
     } else if (cur && ev.key === "s") {
       toggleSave(cur.dataset.slug);
     } else if (ev.key === "?") {
-      toast("Shortcuts: / search · j/k move · Enter preview · c copy · s save · Esc close");
+      toast("Shortcuts: / or ⌘K search · j/k move · Enter preview · c copy · s save · Esc close");
     }
   });
+
+  // ---------- example outputs (prompt + workflow pages) ----------
+  const exData = document.getElementById("example-data");
+  if (exData) {
+    const inputs = JSON.parse(exData.textContent);
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest("[data-try-example]")) return;
+      const form = document.getElementById("runner-form") || document.getElementById("wf-form");
+      if (!form) return;
+      for (const el of form.querySelectorAll("[name]")) {
+        if (!(el.name in inputs)) continue;
+        el.value = inputs[el.name];
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      form.scrollIntoView({ behavior: "smooth", block: "start" });
+      toast("Filled with the example inputs. Edit them, then copy.");
+    });
+    const md = document.querySelector(".ex-md"), more = document.querySelector(".ex-expand");
+    if (md && more) md.classList.add("is-clamped");
+    if (md && more && md.scrollHeight <= md.clientHeight + 40) md.classList.remove("is-clamped");
+    else if (md && more) {
+      more.hidden = false;
+      more.addEventListener("click", () => { md.classList.remove("is-clamped"); more.remove(); });
+    }
+  }
 
   // ---------- full prompt page ----------
   if (isPromptPage) {
@@ -439,7 +541,8 @@
       btn.className = "icon-btn icon-btn-lg save-btn";
       btn.dataset.saveSlug = m[1];
       btn.innerHTML = STAR_SVG;
-      actions?.insertBefore(btn, document.getElementById("copy-status"));
+      btn.setAttribute("aria-label", "Save prompt");
+      actions?.append(btn);
       document.getElementById("copy-btn")?.addEventListener("click", () => addRecent(m[1]));
     }
   }
